@@ -8,7 +8,7 @@ python tools/visual_sweep.py [--out DIR] [--only HHH,XXK] [--shots boot,map,read
   map   入图主屏（点 #boot .go 后静置）
   read  详情深链（哈希格式逐站读自各站源码，不猜——METHOD「深链实测铁律」）
   xref  互查 / 桥页签
-同时采集每屏的 pageerror / console.error / 序幕门状态 / 被截文字 到 <out>/_log.json
+同时采集每屏的 pageerror / console.error / 序幕门状态（进屏前；点击后须消隐否则记错）/ 被截文字 到 <out>/_log.json
 （多次运行按屏合并）——确定性旁证，与看图互证。
 
 看图与下结论一律由主会话用 Read 逐张完成（视觉铁律 2026-11-24：不走 MCP、不转述）。
@@ -160,7 +160,9 @@ def shoot(ctx, base, hsh, enter, click_sel, click_text, scroll_sel, settle, out,
     rec.update({"url": url, "facts": facts, "boot_state": st if enter else "boot-shot", "clipped": clipped})
     rec.setdefault("errors", [])
     rec["errors"] = rec["errors"][:0] + errs
-    print("%-14s errs=%d boot=%s clipped=%d %s" % (
+    # gate = 进屏「前」的序幕门状态（active 可点 / covered 被压住 / 无门）；点击后是否消隐另由 BOOT_GONE 把关，
+    # 不消隐会记进 errs——所以入图屏显示 gate=active 是常态，不是序幕没退
+    print("%-14s errs=%d gate=%s clipped=%d %s" % (
         rec["_tag"], len(errs), rec["boot_state"], len(clipped), json.dumps(facts, ensure_ascii=False)), flush=True)
     for c in clipped:
         print("      clipped: " + c, flush=True)
