@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """经纬系列 · 主会话亲验扫视——只「取图」，不「看图」。
 
-python tools/visual_sweep.py [--out DIR] [--only HHH,XXK] [--shots boot,map,read,xref]
+python tools/visual_sweep.py [--out DIR] [--only HHH,XXK] [--shots boot,map,read,xref] [--vp WxH]
 
-每站四屏（1440×900，PNG 落盘不入库）：
+每站四屏（默认 1440×900，PNG 落盘不入库；--vp 换视口时文件名与日志键带 -WxH 后缀）：
   boot  序幕页（不点入图）
   map   入图主屏（点 #boot .go 后静置）
   read  详情深链（哈希格式逐站读自各站源码，不猜——METHOD「深链实测铁律」）
   xref  互查 / 桥页签
-同时采集每屏的 pageerror / console.error / 序幕门状态（进屏前；点击后须消隐否则记错）/ 被截文字 到 <out>/_log.json
+同时采集每屏的 pageerror / console.error / 序幕门状态（进屏前；点击后须消隐否则记错）/ 被截文字 /
+可点元素核对（缩放按钮 · 页签 · 检索框被谁压住、页签折行）到 <out>/_log.json
 （多次运行按屏合并）——确定性旁证，与看图互证。
 
 看图与下结论一律由主会话用 Read 逐张完成（视觉铁律 2026-11-24：不走 MCP、不转述）。
@@ -91,6 +92,31 @@ FACTS = """() => ({
     mlgl: document.querySelectorAll('.maplibregl-map').length
 })"""
 
+# 可点元素核对：被浮层整个盖住的元素，截图里只是「那里没有它」，看图不报警——八站的缩放按钮自建站起就点不到，
+# 三轮整屏扫视全没看出来（2026-12-04）。缩放按钮 / 页签 / 检索框逐个取中心点 elementFromPoint，顶上须是自己人；
+# 页签同一行顶边须齐、高度须匀（CJK 逐字可断，行宽一挤两字页签就被压成上下两行）。
+# 已开面板盖住缩放按钮不算错（手机上面板本就是整幅）；盖住页签仍是错（一轮缺陷 1：面板通栏到顶）。
+HIT = """() => {
+  const out = [], inside = (e, t) => t && (e === t || e.contains(t) || t.contains(e));
+  const cover = t => { const a = t && t.closest('[id]'); return a ? '#' + a.id : (t ? t.tagName.toLowerCase() : '窗口外'); };
+  for (const e of document.querySelectorAll('#map .leaflet-control-zoom a, #modes button, #modes a, #search')) {
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    if (!r.width || cs.visibility === 'hidden' || cs.display === 'none') continue;
+    const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (inside(e, t)) continue;
+    const pn = document.getElementById('panel');
+    if (e.closest('.leaflet-control-zoom') && pn && pn.classList.contains('open') && t && pn.contains(t)) continue;
+    out.push((e.id ? '#' + e.id : e.textContent.trim().slice(0, 4) || e.className) + ' 被 ' + cover(t) + ' 压住');
+  }
+  const tabs = [...document.querySelectorAll('#modes button, #modes a')].filter(e => e.getBoundingClientRect().width);
+  if (tabs.length) {
+    const rs = tabs.map(e => e.getBoundingClientRect()), hs = rs.map(r => r.height);
+    if (Math.max(...rs.map(r => r.top)) - Math.min(...rs.map(r => r.top)) > 2 || Math.max(...hs) > Math.min(...hs) * 1.6)
+      out.push('页签折行（' + tabs.map(e => e.textContent.trim().slice(0, 4)).join('·') + '）');
+  }
+  return out;
+}"""
+
 
 def port_open(p):
     s = socket.socket()
@@ -154,6 +180,9 @@ def shoot(ctx, base, hsh, enter, click_sel, click_text, scroll_sel, settle, out,
             page.evaluate("(s) => { const e = document.querySelector(s); if (e) e.scrollIntoView({block: 'start'}); }",
                           scroll_sel)
             page.wait_for_timeout(900)
+    if enter:  # 可点元素核对（被整个盖住的元素在截图里是隐形的）
+        for h in page.evaluate(HIT):
+            errs.append("可点元素：" + h)
     page.screenshot(path=out)
     facts = page.evaluate(FACTS)
     clipped = page.evaluate(CLIPPED)
@@ -175,10 +204,13 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--shots", default="boot,map,read,xref")
     ap.add_argument("--channel", default="chrome")
+    ap.add_argument("--vp", default="1440x900", help="视口 WxH；非默认值时文件名与日志键带后缀，如 -1100x800")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     only = set(x for x in a.only.split(",") if x)
     shots = [s for s in a.shots.split(",") if s]
+    vw, vh = (int(x) for x in a.vp.lower().split("x"))
+    vsfx = "" if (vw, vh) == (1440, 900) else "-%dx%d" % (vw, vh)
     logp = os.path.join(a.out, "_log.json")
     log = {}
     if os.path.exists(logp):
@@ -190,15 +222,15 @@ def main():
         if only and d not in only:
             continue
         base = "http://127.0.0.1:%d/" % port
-        o = lambda s: os.path.join(a.out, "%s-%s.png" % (d, s))  # noqa: E731
+        o = lambda s: os.path.join(a.out, "%s-%s%s.png" % (d, s, vsfx))  # noqa: E731
         if "boot" in shots:
-            plan.append((d + "/boot", base, "", False, "", "", "", 2500, o("boot"), port))
+            plan.append((d + "/boot" + vsfx, base, "", False, "", "", "", 2500, o("boot"), port))
         if "map" in shots:
-            plan.append((d + "/map", base, "", True, "", "", "", 6500, o("map"), port))
+            plan.append((d + "/map" + vsfx, base, "", True, "", "", "", 6500, o("map"), port))
         if "read" in shots and rh:
-            plan.append((d + "/read", base, rh, True, "", "", "", 4500, o("read"), port))
+            plan.append((d + "/read" + vsfx, base, rh, True, "", "", "", 4500, o("read"), port))
         if "xref" in shots and (xh or csel or ctx_):
-            plan.append((d + "/xref", base, xh, True, csel, ctx_, scr, 3500, o("xref"), port))
+            plan.append((d + "/xref" + vsfx, base, xh, True, csel, ctx_, scr, 3500, o("xref"), port))
     try:
         with sync_playwright() as p:
             browser = None
@@ -217,7 +249,7 @@ def main():
                     if cur is not None:
                         ctx.close()
                     ensure_server(d, port, spawned)
-                    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+                    ctx = browser.new_context(viewport={"width": vw, "height": vh}, device_scale_factor=1)
                     cur = d
                 rec = log.setdefault(tag, {"_tag": tag})
                 rec["_tag"] = tag
