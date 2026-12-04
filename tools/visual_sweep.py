@@ -9,8 +9,8 @@ python tools/visual_sweep.py [--out DIR] [--only HHH,XXK] [--shots boot,map,read
   read  详情深链（哈希格式逐站读自各站源码，不猜——METHOD「深链实测铁律」）
   xref  互查 / 桥页签
 同时采集每屏的 pageerror / console.error / 序幕门状态（进屏前；点击后须消隐否则记错）/ 被截文字 /
-可点元素核对（缩放按钮 · 页签 · 检索框被谁压住、页签折行）到 <out>/_log.json
-（多次运行按屏合并）——确定性旁证，与看图互证。
+可点元素核对（缩放按钮 · 页签 · 检索框被谁压住、页签折行；五轮起另核手机「纲目」开关与「关着的面板留在屏内」）到 <out>/_log.json
+（多次运行按屏合并）——确定性旁证，与看图互证。抽屉开合本身的状态机另见 tools/probe_drawer.py。
 
 看图与下结论一律由主会话用 Read 逐张完成（视觉铁律 2026-11-24：不走 MCP、不转述）。
 本地服务缺则自起、跑完即杀；单屏失败只记日志，不拖垮全场。
@@ -96,17 +96,31 @@ FACTS = """() => ({
 # 三轮整屏扫视全没看出来（2026-12-04）。缩放按钮 / 页签 / 检索框逐个取中心点 elementFromPoint，顶上须是自己人；
 # 页签同一行顶边须齐、高度须匀（CJK 逐字可断，行宽一挤两字页签就被压成上下两行）。
 # 已开面板盖住缩放按钮不算错（手机上面板本就是整幅）；盖住页签仍是错（一轮缺陷 1：面板通栏到顶）。
-HIT = """() => {
+# 五轮（2026-12-04）再加三条：手机「纲目」抽屉开关同列核对、面板关着时开关必须在、关着的面板不得留在屏内
+# （寰宇 ≤900 面板加宽后只右移 510px，窗宽 527–900 之间大半留在屏内压着地图——探针量出来的，看图也未必当回事）。
+# bp = 该站的手机断点（旗舰没有抽屉，传 null 即不做开关两条）。
+HIT = """(bp) => {
   const out = [], inside = (e, t) => t && (e === t || e.contains(t) || t.contains(e));
   const cover = t => { const a = t && t.closest('[id]'); return a ? '#' + a.id : (t ? t.tagName.toLowerCase() : '窗口外'); };
-  for (const e of document.querySelectorAll('#map .leaflet-control-zoom a, #modes button, #modes a, #search')) {
+  const pn = document.getElementById('panel'), tg = document.getElementById('railtoggle');
+  for (const e of document.querySelectorAll('#map .leaflet-control-zoom a, #modes button, #modes a, #search, #railtoggle')) {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
-    if (!r.width || cs.visibility === 'hidden' || cs.display === 'none') continue;
+    // 开关在面板开着时按设计隐去（opacity 0）：不算「被压住」
+    if (!r.width || cs.visibility === 'hidden' || cs.display === 'none' || (e.id === 'railtoggle' && parseFloat(cs.opacity) < .05)) continue;
     const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     if (inside(e, t)) continue;
-    const pn = document.getElementById('panel');
-    if (e.closest('.leaflet-control-zoom') && pn && pn.classList.contains('open') && t && pn.contains(t)) continue;
+    if ((e.closest('.leaflet-control-zoom') || e.id === 'railtoggle') && pn && pn.classList.contains('open') && t && pn.contains(t)) continue;
     out.push((e.id ? '#' + e.id : e.textContent.trim().slice(0, 4) || e.className) + ' 被 ' + cover(t) + ' 压住');
+  }
+  const closed = pn && !pn.classList.contains('open');
+  if (bp && innerWidth <= bp && closed && (!tg || getComputedStyle(tg).display === 'none' || parseFloat(getComputedStyle(tg).opacity) < .05))
+    out.push('手机上没有纲目开关');
+  // 各屏都在动作走完之后才核对，面板不在滑动途中
+  if (closed) {
+    const pr = pn.getBoundingClientRect(), pcs = getComputedStyle(pn);
+    const hidden = pcs.display === 'none' || pcs.visibility === 'hidden' || parseFloat(pcs.opacity) < .02;
+    if (!hidden && pr.width > 0 && pr.left < innerWidth - 1 && pr.right > 1 && pr.top < innerHeight - 1 && pr.bottom > 1)
+      out.push('关着的面板留在屏内 [' + [pr.left, pr.top, pr.right, pr.bottom].map(Math.round).join(',') + ']');
   }
   const tabs = [...document.querySelectorAll('#modes button, #modes a')].filter(e => e.getBoundingClientRect().width);
   if (tabs.length) {
@@ -116,6 +130,8 @@ HIT = """() => {
   }
   return out;
 }"""
+# 各站手机断点（纲目收成抽屉的那一档）；旗舰不在表内
+PHONE_BP = {"SDJW": 900, "XXK": 900, "LYGL": 900, "YHJZ": 720, "TPHY": 900, "HSDZ": 720, "MHJH": 900, "XYJ": 900}
 
 
 def port_open(p):
@@ -181,7 +197,7 @@ def shoot(ctx, base, hsh, enter, click_sel, click_text, scroll_sel, settle, out,
                           scroll_sel)
             page.wait_for_timeout(900)
     if enter:  # 可点元素核对（被整个盖住的元素在截图里是隐形的）
-        for h in page.evaluate(HIT):
+        for h in page.evaluate(HIT, PHONE_BP.get(rec["_tag"].split("/")[0].split("-")[0])):
             errs.append("可点元素：" + h)
     page.screenshot(path=out)
     facts = page.evaluate(FACTS)
