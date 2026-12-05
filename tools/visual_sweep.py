@@ -1,16 +1,19 @@
 # -*- coding: utf-8 -*-
 """经纬系列 · 主会话亲验扫视——只「取图」，不「看图」。
 
-python tools/visual_sweep.py [--out DIR] [--only HHH,XXK] [--shots boot,map,read,xref] [--vp WxH]
+python tools/visual_sweep.py [--out DIR] [--only HHH,XXK] [--shots boot,map,read,xref,reader] [--vp WxH]
 
-每站四屏（默认 1440×900，PNG 落盘不入库；--vp 换视口时文件名与日志键带 -WxH 后缀）：
-  boot  序幕页（不点入图）
-  map   入图主屏（点 #boot .go 后静置）
-  read  详情深链（哈希格式逐站读自各站源码，不猜——METHOD「深链实测铁律」）
-  xref  互查 / 桥页签
+每站五屏（默认 1440×900，PNG 落盘不入库；--vp 换视口时文件名与日志键带 -WxH 后缀）：
+  boot   序幕页（不点入图）
+  map    入图主屏（点 #boot .go 后静置）
+  read   详情深链（哈希格式逐站读自各站源码，不猜——METHOD「深链实测铁律」）
+  xref   互查 / 桥页签
+  reader 循读态（六轮起：循读栏浮在面板正文上的缺陷就藏在这一屏，详情深链够不到；没有循读栏的站不出这一屏）
 同时采集每屏的 pageerror / console.error / 序幕门状态（进屏前；点击后须消隐否则记错）/ 被截文字 /
-可点元素核对（缩放按钮 · 页签 · 检索框被谁压住、页签折行；五轮起另核手机「纲目」开关与「关着的面板留在屏内」）到 <out>/_log.json
-（多次运行按屏合并）——确定性旁证，与看图互证。抽屉开合本身的状态机另见 tools/probe_drawer.py。
+可点元素核对（缩放按钮 · 页签 · 检索框被谁压住、页签折行；五轮起另核手机「纲目」开关与「关着的面板留在屏内」；
+六轮起循读栏不得压着面板、栏里的按钮与下拉框同列核对）到 <out>/_log.json
+（多次运行按屏合并）——确定性旁证，与看图互证。抽屉开合本身的状态机另见 tools/probe_drawer.py，
+循读栏贴靠的逐档断言另见 tools/probe_readerbar.py。
 
 看图与下结论一律由主会话用 Read 逐张完成（视觉铁律 2026-11-24：不走 MCP、不转述）。
 本地服务缺则自起、跑完即杀；单屏失败只记日志，不拖垮全场。
@@ -29,17 +32,17 @@ from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # PORTAL
 W = os.path.dirname(ROOT)                                           # 系列工作区根
 
-# (目录, 端口, read 哈希, xref 哈希, xref 入图后点击的选择器, 点击文本, 滚动到)
+# (目录, 端口, read 哈希, xref 哈希, xref 入图后点击的选择器, 点击文本, 滚动到, 循读态哈希——没有循读栏的站留空)
 STATIONS = [
-    ("HHH",  9200,  "#mode=舆图&p=huguang&fu=武昌府", "",                 "#xrevlink", "", ""),
-    ("SDJW", 9300,  "#r=sjz-001",                    "",                 "",          "互文", ""),
-    ("XXK",  9400,  "#trip=t01&d=0",                 "#m=fy",            "",          "", ""),
-    ("LYGL", 9500,  "#gl=永宁寺",                    "#m=stats",         "",          "引水经注", ""),
-    ("YHJZ", 9600,  "#dao=guannei&zhou=京兆府",      "#xref=han",        "",          "", ""),
-    ("TPHY", 9700,  "#dao=jiangnanxi&zhou=洪州",     "#mode=duizhao&xr=yh", "",       "", ""),
-    ("HSDZ", 9800,  "#bu=sili&jun=京兆尹",           "#xref=yh",         "",          "", ""),
-    ("MHJH", 9900,  "#men=南薰門",                   "#m=stats",         "",          "", "#hybox"),
-    ("XYJ",  10010, "#g=阿耆尼国",                   "#m=qg",            "",          "", ""),  # 10000 被百度网盘常驻占用
+    ("HHH",  9200,  "#mode=舆图&p=huguang&fu=武昌府", "",                 "#xrevlink", "", "", ""),
+    ("SDJW", 9300,  "#r=sjz-001",                    "",                 "",          "互文", "", "#r=sjz-001"),
+    ("XXK",  9400,  "#trip=t01&d=0",                 "#m=fy",            "",          "", "", "#trip=t01&d=0"),
+    ("LYGL", 9500,  "#gl=永宁寺",                    "#m=stats",         "",          "引水经注", "", "#m=read"),
+    ("YHJZ", 9600,  "#dao=guannei&zhou=京兆府",      "#xref=han",        "",          "", "", ""),
+    ("TPHY", 9700,  "#dao=jiangnanxi&zhou=洪州",     "#mode=duizhao&xr=yh", "",       "", "", "#read=jiangnanxi"),
+    ("HSDZ", 9800,  "#bu=sili&jun=京兆尹",           "#xref=yh",         "",          "", "", ""),
+    ("MHJH", 9900,  "#men=南薰門",                   "#m=stats",         "",          "", "#hybox", "#m=read"),
+    ("XYJ",  10010, "#g=阿耆尼国",                   "#m=qg",            "",          "", "", "#r=1.0"),  # 10000 被百度网盘常驻占用
 ]
 
 # 序幕门状态：gone 已移除 / hidden 或 transparent 已放行 / active 待点 /
@@ -102,15 +105,15 @@ FACTS = """() => ({
 HIT = """(bp) => {
   const out = [], inside = (e, t) => t && (e === t || e.contains(t) || t.contains(e));
   const cover = t => { const a = t && t.closest('[id]'); return a ? '#' + a.id : (t ? t.tagName.toLowerCase() : '窗口外'); };
-  const pn = document.getElementById('panel'), tg = document.getElementById('railtoggle');
-  for (const e of document.querySelectorAll('#map .leaflet-control-zoom a, #modes button, #modes a, #search, #railtoggle')) {
+  const pn = document.getElementById('panel'), tg = document.getElementById('railtoggle'), rb = document.getElementById('readerbar');
+  for (const e of document.querySelectorAll('#map .leaflet-control-zoom a, #modes button, #modes a, #search, #railtoggle, #readerbar button, #readerbar select')) {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     // 开关在面板开着时按设计隐去（opacity 0）：不算「被压住」
     if (!r.width || cs.visibility === 'hidden' || cs.display === 'none' || (e.id === 'railtoggle' && parseFloat(cs.opacity) < .05)) continue;
     const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     if (inside(e, t)) continue;
     if ((e.closest('.leaflet-control-zoom') || e.id === 'railtoggle') && pn && pn.classList.contains('open') && t && pn.contains(t)) continue;
-    out.push((e.id ? '#' + e.id : e.textContent.trim().slice(0, 4) || e.className) + ' 被 ' + cover(t) + ' 压住');
+    out.push((e.closest('#readerbar') ? '循读栏 ' : '') + (e.id ? '#' + e.id : e.textContent.trim().slice(0, 4) || e.className) + ' 被 ' + cover(t) + ' 压住');
   }
   const closed = pn && !pn.classList.contains('open');
   if (bp && innerWidth <= bp && closed && (!tg || getComputedStyle(tg).display === 'none' || parseFloat(getComputedStyle(tg).opacity) < .05))
@@ -121,6 +124,13 @@ HIT = """(bp) => {
     const hidden = pcs.display === 'none' || pcs.visibility === 'hidden' || parseFloat(pcs.opacity) < .02;
     if (!hidden && pr.width > 0 && pr.left < innerWidth - 1 && pr.right > 1 && pr.top < innerHeight - 1 && pr.bottom > 1)
       out.push('关着的面板留在屏内 [' + [pr.left, pr.top, pr.right, pr.bottom].map(Math.round).join(',') + ']');
+  }
+  // 六轮（2026-12-05）再加一条：循读栏显示着时不得压着面板——手机上栏浮在整幅面板的正文上（建站起如此，五轮收尾记下「压约三行字」），
+  // 整屏截图里只是面板下部多了一条控件，看图未必当回事；栏里的按钮 / 下拉框已并入上面的中心点核对。只有六个姊妹站有循读栏。
+  if (rb && !rb.classList.contains('hidden') && pn && pn.classList.contains('open')) {
+    const a = rb.getBoundingClientRect(), b = pn.getBoundingClientRect();
+    if (a.width > 0 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
+      out.push('循读栏压着面板 [' + [a.left, a.top, a.right, a.bottom].map(Math.round).join(',') + ']');
   }
   const tabs = [...document.querySelectorAll('#modes button, #modes a')].filter(e => e.getBoundingClientRect().width);
   if (tabs.length) {
@@ -218,7 +228,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(W, "_accept", "sweep"))
     ap.add_argument("--only", default="")
-    ap.add_argument("--shots", default="boot,map,read,xref")
+    ap.add_argument("--shots", default="boot,map,read,xref,reader")
     ap.add_argument("--channel", default="chrome")
     ap.add_argument("--vp", default="1440x900", help="视口 WxH；非默认值时文件名与日志键带后缀，如 -1100x800")
     a = ap.parse_args()
@@ -234,7 +244,7 @@ def main():
             log = json.load(f)
     spawned = []
     plan = []  # (tag, base, hash, enter, csel, ctx, scr, settle, out)
-    for d, port, rh, xh, csel, ctx_, scr in STATIONS:
+    for d, port, rh, xh, csel, ctx_, scr, rhash in STATIONS:
         if only and d not in only:
             continue
         base = "http://127.0.0.1:%d/" % port
@@ -247,6 +257,8 @@ def main():
             plan.append((d + "/read" + vsfx, base, rh, True, "", "", "", 4500, o("read"), port))
         if "xref" in shots and (xh or csel or ctx_):
             plan.append((d + "/xref" + vsfx, base, xh, True, csel, ctx_, scr, 3500, o("xref"), port))
+        if "reader" in shots and rhash:
+            plan.append((d + "/reader" + vsfx, base, rhash, True, "", "", "", 4500, o("reader"), port))
     try:
         with sync_playwright() as p:
             browser = None
